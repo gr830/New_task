@@ -2,13 +2,24 @@ import { Component, ElementRef, OnInit, ViewChild, inject, NgZone, ChangeDetecto
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api.service';
-import { NetworkDashboard, NetworkDevice, NetworkLink, NetworkDeviceType, DashboardImage } from '../../core/models';
+import { NetworkDashboard, NetworkDevice, NetworkLink, NetworkDeviceType, DashboardImage, NetworkItem } from '../../core/models';
+import { ItemListComponent } from './item-list.component';
+import { ItemModalComponent } from './item-modal.component';
+import { ItemHistoryChartComponent } from './item-history-chart.component';
+import { EventsPanelComponent } from './events-panel.component';
 import cytoscape, { Core } from 'cytoscape';
 
 @Component({
   selector: 'app-network-topology',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [
+    CommonModule,
+    FormsModule,
+    ItemListComponent,
+    ItemModalComponent,
+    ItemHistoryChartComponent,
+    EventsPanelComponent
+  ],
   template: `
     <div class="dash-page">
       @if (!isTopBarHidden) {
@@ -191,6 +202,18 @@ import cytoscape, { Core } from 'cytoscape';
               <small style="color:#94a3b8; font-size:10px;">Запрещает ручной сдвиг оборудования.</small>
             </div>
 
+            <!-- ═══ НОВОЕ: ПРОВЕРКИ ═══ -->
+            <app-item-list
+              [host]="selectedDevice"
+              [refreshTrigger]="itemsRefreshTick"
+              (addClick)="openAddItem()"
+              (editClick)="openEditItem($event)"
+              (historyClick)="openHistory($event)">
+            </app-item-list>
+
+            <!-- ═══ НОВОЕ: СОБЫТИЯ ═══ -->
+            <app-events-panel [hostId]="selectedDevice.id"></app-events-panel>
+
             <div class="panel-actions" style="margin-top: 15px;">
               <button class="btn blue full-width" (click)="openEditDevice(selectedDevice)" style="margin-bottom: 8px;">✏️ Редактировать</button>
               <button class="btn outline danger full-width" (click)="onDeleteDevice(selectedDevice.id)">🗑️ Удалить</button>
@@ -252,6 +275,24 @@ import cytoscape, { Core } from 'cytoscape';
           </aside>
         }
       </div>
+
+       <!-- ═══ НОВОЕ: МОДАЛКА ДОБАВЛЕНИЯ/РЕДАКТИРОВАНИЯ ITEM ═══ -->
+      @if (showItemModal && selectedDevice) {
+        <app-item-modal
+          [host]="selectedDevice"
+          [editingItem]="editingItem"
+          (saved)="onItemSaved($event)"
+          (cancelled)="closeItemModal()">
+        </app-item-modal>
+      }
+
+      <!-- ═══ НОВОЕ: МОДАЛКА ГРАФИКА ИСТОРИИ ═══ -->
+      @if (historyItem) {
+        <app-item-history-chart
+          [item]="historyItem"
+          [onClose]="closeHistory.bind(this)">
+        </app-item-history-chart>
+      }
     </div>
   `,
   styles: [`
@@ -968,5 +1009,45 @@ export class NetworkTopologyComponent implements OnInit, OnDestroy {
       next: () => setTimeout(() => { this.fetchRealStatuses(); this.isRefreshing = false; this.cdr.detectChanges(); }, 1500),
       error: () => { this.isRefreshing = false; this.cdr.detectChanges(); }
     });
+  }
+
+  // ═══ НОВОЕ: управление Items ═══
+  showItemModal = false;
+  editingItem: NetworkItem | null = null;
+  historyItem: NetworkItem | null = null;
+  itemsRefreshTick = 0;
+
+  openAddItem(): void {
+    if (!this.selectedDevice) return;
+    this.editingItem = null;
+    this.showItemModal = true;
+  }
+
+  openEditItem(item: NetworkItem): void {
+    this.editingItem = item;
+    this.showItemModal = true;
+  }
+
+  onItemSaved(_saved: NetworkItem): void {
+    this.showItemModal = false;
+    this.editingItem = null;
+    this.itemsRefreshTick++;
+    // Обновляем через 100мс чтобы поллер успел подхватить конфиг
+    setTimeout(() => {
+      this.api.updateNetworkSettings({ forcePoll: Date.now() }).subscribe();
+    }, 100);
+  }
+
+  closeItemModal(): void {
+    this.showItemModal = false;
+    this.editingItem = null;
+  }
+
+  openHistory(item: NetworkItem): void {
+    this.historyItem = item;
+  }
+
+  closeHistory(): void {
+    this.historyItem = null;
   }
 }

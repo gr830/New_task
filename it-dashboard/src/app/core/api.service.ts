@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, forkJoin } from 'rxjs';
-import { Department, Employee, CatalogSoftware, Computer, InstalledSoftware, SoftwareLink, NetworkDashboard, NetworkDevice, NetworkLink } from './models';
+import { Department, Employee, CatalogSoftware, Computer, InstalledSoftware, SoftwareLink, NetworkDashboard, NetworkDevice, NetworkLink, NetworkEvent, ItemHistory, NetworkItem } from './models';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -132,5 +132,41 @@ export class ApiService {
   }
   updateNetworkSettings(data: any): Observable<any> {
     return this.http.patch<any>(`${this.baseUrl}/network_settings/config`, data);
+  }
+
+  // --- НОВОЕ: ITEMS (проверки) ---
+  getItemsByHost(hostId: string): Observable<NetworkItem[]> {
+    return this.http.get<NetworkItem[]>(`${this.baseUrl}/network_items?hostId=${hostId}`);
+  }
+  createItem(item: Partial<NetworkItem>): Observable<NetworkItem> {
+    return this.http.post<NetworkItem>(`${this.baseUrl}/network_items`, {
+      ...item,
+      id: this.genId('item')
+    });
+  }
+  updateItem(id: string, data: Partial<NetworkItem>): Observable<NetworkItem> {
+    return this.http.patch<NetworkItem>(`${this.baseUrl}/network_items/${id}`, data);
+  }
+  deleteItem(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/network_items/${id}`);
+  }
+
+  // --- НОВОЕ: ИСТОРИЯ ---
+  getItemHistory(itemId: string, limit = 100): Observable<ItemHistory[]> {
+    return this.http.get<ItemHistory[]>(
+      `${this.baseUrl}/network_item_history?itemId=${itemId}&_sort=timestamp&_order=desc&_limit=${limit}`
+    );
+  }
+
+  // --- НОВОЕ: СОБЫТИЯ ТРИГГЕРОВ ---
+  getNetworkEvents(limit = 50): Observable<NetworkEvent[]> {
+    return this.http.get<NetworkEvent[]>(
+      `${this.baseUrl}/network_events?_sort=timestamp&_order=desc&_limit=${limit}`
+    );
+  }
+  getEventsByHost(hostId: string, limit = 50): Observable<NetworkEvent[]> {
+    return this.http.get<NetworkEvent[]>(
+      `${this.baseUrl}/network_events?hostId=${hostId}&_sort=timestamp&_order=desc&_limit=${limit}`
+    );
   }
 }

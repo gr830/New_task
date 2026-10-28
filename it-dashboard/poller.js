@@ -1,137 +1,32 @@
-const ping = require('ping');
-const net = require('net');
-const axios = require('axios');
+// poller.js  (новый — полностью заменяет старый)
+const { PollerEngine } = require('./poller/engine');
+const IcmpCheck = require('./poller/checks/icmp');
+const TcpCheck = require('./poller/checks/tcp');
+const HttpCheck = require('./poller/checks/http');
+const SnmpCheck = require('./poller/checks/snmp');
+const AgentCheck = require('./poller/checks/agent');
+const SshCheck = require('./poller/checks/ssh');
+const DnsCheck = require('./poller/checks/dns');
+const ScriptCheck = require('./poller/checks/script');
 
-const DB_URL = 'http://localhost:3000/network_devices';
-const SETTINGS_URL = 'http://localhost:3000/network_settings/config';
+const DB_URL = process.env.DB_URL || 'http://localhost:3000';
 
-function checkTcpPort(host, port, timeout = 2000) {
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let status = 'offline';
-    socket.setTimeout(timeout);
-    socket.on('connect', () => { status = 'online'; socket.destroy(); });
-    socket.on('timeout', () => { socket.destroy(); });
-    socket.on('error', () => { socket.destroy(); });
-    socket.on('close', () => { resolve(status); });
-    socket.connect(port, host);
-  });
+async function main() {
+  const engine = new PollerEngine(DB_URL, { concurrency: 20, configReloadMs: 30000 });
+
+  // Регистрируем все типы проверок
+  engine.registerExecutor('ICMP_PING',    new IcmpCheck());
+  engine.registerExecutor('TCP_PORT',     new TcpCheck());
+  engine.registerExecutor('HTTP_AGENT',   new HttpCheck());
+  engine.registerExecutor('SNMP_AGENT',   new SnmpCheck());
+  engine.registerExecutor('ZABBIX_AGENT', new AgentCheck());
+  engine.registerExecutor('SSH',          new SshCheck());
+  engine.registerExecutor('DNS',          new DnsCheck());
+  engine.registerExecutor('CUSTOM_SCRIPT',new ScriptCheck());
+
+  await engine.start();
+
+  process.on('SIGINT', () => { console.log('\n🛑 Stopping...'); engine.stop(); process.exit(0); });
 }
 
-async function checkHttp(url) {
-  try {
-    const target = url.startsWith('http') ? url : `http://${url}`;
-    const res = await axios.get(target, { timeout: 2000 });
-    return res.status >= 200 && res.status < 400 ? 'online' : 'offline';
-  } catch (error) {
-    return 'offline';
-  }
-}
-
-// Опрос устройств
-async function pollDevices() {
-  try {
-    const { data: devices } = await axios.get(DB_URL);
-    if (!devices || devices.length === 0) return;
-
-    console.log(`\n[${new Date().toLocaleTimeString()}] Опрос ${devices.length} устройств...`);
-
-    for (const dev of devices) {
-      const target = (dev.ip || '').trim();
-
-      if (!target) {
-        console.log(`🟡 [${dev.name}] IP адрес не указан. Статус: warning (Не настроен)`);
-        if (dev.status !== 'warning') {
-          await axios.patch(`${DB_URL}/${dev.id}`, { status: 'warning' });
-        }
-        continue;
-      }
-
-      let currentStatus = 'offline';
-
-      try {
-        switch (dev.pollingMethod) {
-          case 'ICMP_PING':
-            const res = await ping.promise.probe(target, { timeout: 2 });
-            currentStatus = res.alive ? 'online' : 'offline';
-            break;
-
-          case 'TCP_PORT':
-            const [host, port] = target.split(':');
-            if (host && port) {
-              currentStatus = await checkTcpPort(host, parseInt(port));
-            }
-            break;
-
-          case 'HTTP_API':
-            currentStatus = await checkHttp(target);
-            break;
-
-          case 'SNMP':
-            const snmpRes = await ping.promise.probe(target, { timeout: 2 });
-            currentStatus = snmpRes.alive ? 'online' : 'offline';
-            break;
-        }
-      } catch (err) {
-        currentStatus = 'offline';
-      }
-
-      if (dev.status !== currentStatus) {
-        console.log(`🔄 Статус изменился: [${dev.name}] ${dev.status} -> ${currentStatus}`);
-        await axios.patch(`${DB_URL}/${dev.id}`, { status: currentStatus });
-      } else {
-        console.log(`✅ [${dev.name}] (${target}) - ${currentStatus}`);
-      }
-    }
-  } catch (error) {
-    console.error('❌ Ошибка связи с БД:', error.message);
-  }
-}
-
-// ПЕРЕМЕННЫЕ УПРАВЛЕНИЯ ТАЙМЕРОМ
-let lastPollTime = 0;
-let lastHandledForcePoll = 0;
-let currentIntervalMs = 5000;
-let isBusy = false;
-
-// Быстрый управляющий цикл (проверяет сигналы каждую 1 секунду)
-async function controlLoop() {
-  if (isBusy) return;
-
-  try {
-    const { data: config } = await axios.get(SETTINGS_URL);
-
-    if (config) {
-      if (config.pollIntervalMs) {
-        currentIntervalMs = config.pollIntervalMs;
-      }
-
-      const now = Date.now();
-      const isForceTriggered = config.forcePoll && config.forcePoll > lastHandledForcePoll;
-      const isTimeDue = (now - lastPollTime) >= currentIntervalMs;
-
-      // Если нажата кнопка "Обновить" ИЛИ пришло время по таймеру:
-      if (isForceTriggered || isTimeDue) {
-        isBusy = true;
-
-        if (isForceTriggered) {
-          console.log(`\n⚡ [${new Date().toLocaleTimeString()}] Мгновенный запуск (сигнал из браузера)!`);
-          lastHandledForcePoll = config.forcePoll;
-        }
-
-        lastPollTime = Date.now();
-        await pollDevices();
-
-        const sec = Math.round(currentIntervalMs / 1000);
-        console.log(`⏱️ Следующий плановый опрос через ${sec >= 60 ? (sec / 60) + ' мин.' : sec + ' сек.'}`);
-
-        isBusy = false;
-      }
-    }
-  } catch (e) {
-    // Если БД временно недоступна, ждем
-  }
-}
-
-console.log('🚀 NMS Poller Service запущен (с мгновенной реакцией на кнопку обновить)...');
-setInterval(controlLoop, 1000); // Проверяем флаги каждую секунду
+main().catch(e => { console.error('Fatal:', e); process.exit(1); });
