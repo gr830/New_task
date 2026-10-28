@@ -24,8 +24,8 @@ async function cleanDatabase() {
       records.sort((a, b) => a.timestamp - b.timestamp);
       
       // Если записей больше 500, удаляем самые старые
-      if (records.length > 500) {
-        const toDelete = records.slice(0, records.length - 500);
+      if (records.length > 1) {
+        const toDelete = records.slice(0, records.length - 1);
         for (const rec of toDelete) {
           await axios.delete(`${DB_URL}/network_item_history/${rec.id}`);
           deletedHistoryCount++;
