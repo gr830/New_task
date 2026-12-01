@@ -1,5 +1,0 @@
-scrape_configs:
-  - job_name: 'my_nms'
-    scrape_interval: 15s
-    static_configs:
-      - targets: ['localhost:9090']
